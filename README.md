@@ -6,7 +6,7 @@ SROL is a responsive personal productivity dashboard for organizing everyday tas
 
 ## Live app
 
-When GitHub Pages deployment is enabled and the `main` branch workflow has completed, the app is available at:
+After GitHub Pages is configured to publish the `docs/` folder from `main`, the app is available at:
 
 <https://saniyabegum-san.github.io/srol/>
 
@@ -49,11 +49,11 @@ npm run lint
 
 ## Deployments
 
-Pushing to `main` builds the static site and deploys `dist/` to GitHub Pages using `.github/workflows/deploy.yml`. The workflow uses GitHub's Pages deployment permissions only for its deployment job.
+This project publishes its prebuilt static site from the `docs/` folder on `main`.
 
-This repository's Pages source is configured to **GitHub Actions**. For a fork or another copy, open **Settings → Pages** and set **Build and deployment → Source** to **GitHub Actions**. Successful pushes to `main` publish automatically. You can also start a run from the repository's **Actions** tab using the workflow dispatch option.
+To configure this repository, open **Settings → Pages** and set **Build and deployment** to **Deploy from a branch**, select branch `main` and folder `/docs`, then save. GitHub will publish the site from that folder; no Actions runner is needed.
 
-This repository is a project site, so the production Vite build uses `/srol/` as its asset base path. Local development keeps the root path.
+To update the published site after changing the app, run `npm run build:pages`, then commit and push the generated `docs/` files along with your source changes. The script uses `/srol/` for the project site's asset paths; local development keeps the root path.
 
 ## Security and privacy
 
@@ -65,7 +65,7 @@ This repository is a project site, so the production Vite build uses `/srol/` as
 ## Project layout
 
 ```text
-.github/workflows/deploy.yml  GitHub Pages build and deployment
+docs/                         Generated files published by GitHub Pages
 public/                       Static assets
 src/App.tsx                   Dashboard, task interactions, and local persistence
 src/index.css                 Theme tokens, visual styles, and responsive layouts
