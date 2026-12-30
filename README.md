@@ -51,7 +51,7 @@ npm run lint
 
 Pushing to `main` builds the static site and deploys `dist/` to GitHub Pages using `.github/workflows/deploy.yml`. The workflow uses GitHub's Pages deployment permissions only for its deployment job.
 
-For the first deployment, open the repository's **Settings → Pages** and set **Build and deployment → Source** to **GitHub Actions**. Subsequent successful runs publish automatically. You can also start a run from the repository's **Actions** tab using the workflow dispatch option.
+This repository's Pages source is configured to **GitHub Actions**. For a fork or another copy, open **Settings → Pages** and set **Build and deployment → Source** to **GitHub Actions**. Successful pushes to `main` publish automatically. You can also start a run from the repository's **Actions** tab using the workflow dispatch option.
 
 This repository is a project site, so the production Vite build uses `/srol/` as its asset base path. Local development keeps the root path.
 
