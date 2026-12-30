@@ -7,10 +7,11 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "build:pages": "tsc -b && vite build --base=/srol/ --outDir docs",
-    "lint": "oxlint",
+    "lint": "oxlint src",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
     "@tailwindcss/vite": "^4.3.5",
     "lucide-react": "^1.97.0",
     "react": "^19.3.1",

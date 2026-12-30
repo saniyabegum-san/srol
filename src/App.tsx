@@ -8,6 +8,8 @@ import {
   Flame,
   Focus,
   LayoutDashboard,
+  LoaderCircle,
+  LogOut,
   Menu,
   Mic,
   Moon,
@@ -21,21 +23,10 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react'
-
-type Priority = 'Urgent' | 'High' | 'Medium' | 'Low'
-type Category = 'Education' | 'Work' | 'Personal' | 'Finance' | 'Shopping' | 'Health' | 'Family' | 'Travel' | 'Other'
-
-type Task = {
-  id: string
-  title: string
-  category: Category
-  priority: Priority
-  due: string
-  completed: boolean
-}
-
-type Theme = 'purple' | 'blue' | 'emerald' | 'rose' | 'gold'
-type Appearance = 'dark' | 'light'
+import type { Session } from '@supabase/supabase-js'
+import { AuthScreen } from './AuthScreen'
+import { supabase, supabaseConfigurationError } from './lib/supabase'
+import type { Appearance, Category, Priority, Task, Theme } from './types'
 
 const today = new Date()
 const iso = (offset: number) => {
@@ -43,14 +34,6 @@ const iso = (offset: number) => {
   date.setDate(today.getDate() + offset)
   return date.toISOString().slice(0, 10)
 }
-
-const starterTasks: Task[] = [
-  { id: '1', title: 'Review the presentation draft', category: 'Work', priority: 'High', due: iso(0), completed: false },
-  { id: '2', title: 'Morning 20-minute workout', category: 'Health', priority: 'Medium', due: iso(0), completed: true },
-  { id: '3', title: 'Submit assignment', category: 'Education', priority: 'Urgent', due: iso(1), completed: false },
-  { id: '4', title: 'Call Mom', category: 'Family', priority: 'Medium', due: iso(2), completed: false },
-  { id: '5', title: 'Buy groceries', category: 'Shopping', priority: 'Low', due: iso(3), completed: false },
-]
 
 const themeNames: Record<Theme, string> = {
   purple: 'Midnight Purple',
@@ -60,11 +43,18 @@ const themeNames: Record<Theme, string> = {
   gold: 'Midnight Gold',
 }
 
+const EMPTY_TASKS: Task[] = []
+
 function App() {
-  const [tasks, setTasks] = useState<Task[]>(() => {
-    const saved = localStorage.getItem('srol-tasks')
-    return saved ? JSON.parse(saved) : starterTasks
-  })
+  const [session, setSession] = useState<Session | null>(null)
+  const [authReady, setAuthReady] = useState(supabase === null)
+  const [authError, setAuthError] = useState('')
+  const [tasks, setTasks] = useState<Task[]>([])
+  const [tasksUserId, setTasksUserId] = useState<string | null>(null)
+  const [taskLoadError, setTaskLoadError] = useState('')
+  const [taskMutationError, setTaskMutationError] = useState('')
+  const [pendingTaskId, setPendingTaskId] = useState<string | null>(null)
+  const [reloadTasks, setReloadTasks] = useState(0)
   const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('srol-theme') as Theme) || 'purple')
   const [appearance, setAppearance] = useState<Appearance>(() => (localStorage.getItem('srol-appearance') as Appearance) || 'dark')
   const [query, setQuery] = useState('')
@@ -75,8 +65,75 @@ function App() {
   const [category, setCategory] = useState<Category>('Personal')
   const [priority, setPriority] = useState<Priority>('Medium')
   const [due, setDue] = useState(iso(0))
+  const userId = session?.user.id
 
-  useEffect(() => localStorage.setItem('srol-tasks', JSON.stringify(tasks)), [tasks])
+  useEffect(() => {
+    if (!supabase) return
+
+    let active = true
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!active) return
+      setSession(nextSession)
+      setAuthReady(true)
+      setAuthError('')
+    })
+
+    void Promise.resolve(supabase.auth.getSession()).then(({ data, error }) => {
+      if (!active) return
+      if (error) {
+        setAuthError(error.message)
+        setSession(null)
+      } else {
+        setSession(data.session)
+      }
+      setAuthReady(true)
+    }).catch((error: unknown) => {
+      if (!active) return
+      setAuthError(error instanceof Error ? error.message : 'Your account session could not be loaded.')
+      setSession(null)
+      setAuthReady(true)
+    })
+
+    return () => {
+      active = false
+      subscription.unsubscribe()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!supabase || !userId) return
+
+    let active = true
+
+    void Promise.resolve(
+      supabase
+        .from('tasks')
+        .select('id,title,category,priority,due,completed')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false }),
+    ).then(({ data, error }) => {
+      if (!active) return
+      if (error) {
+        setTasks([])
+        setTasksUserId(userId)
+        setTaskLoadError(error.message)
+      } else {
+        setTasks(data ?? [])
+        setTasksUserId(userId)
+        setTaskLoadError('')
+      }
+    }).catch((error: unknown) => {
+      if (!active) return
+      setTasks([])
+      setTasksUserId(userId)
+      setTaskLoadError(error instanceof Error ? error.message : 'Your tasks could not be loaded.')
+    })
+
+    return () => {
+      active = false
+    }
+  }, [userId, reloadTasks])
+
   useEffect(() => {
     localStorage.setItem('srol-theme', theme)
     document.documentElement.dataset.theme = theme
@@ -86,8 +143,12 @@ function App() {
     document.documentElement.dataset.appearance = appearance
   }, [appearance])
 
+  const currentUserTasks = tasksUserId === userId ? tasks : EMPTY_TASKS
+  const currentUserTaskLoadError = tasksUserId === userId ? taskLoadError : ''
+  const isTasksLoading = tasksUserId !== userId
+
   const filteredTasks = useMemo(() => {
-    return tasks.filter((task) => {
+    return currentUserTasks.filter((task) => {
       const matchesQuery = task.title.toLowerCase().includes(query.toLowerCase())
       const matchesFilter =
         filter === 'All' ||
@@ -96,37 +157,135 @@ function App() {
         (filter === 'Completed' && task.completed)
       return matchesQuery && matchesFilter
     })
-  }, [tasks, query, filter])
+  }, [currentUserTasks, query, filter])
 
-  const completedCount = tasks.filter((task) => task.completed).length
-  const progress = tasks.length ? Math.round((completedCount / tasks.length) * 100) : 0
+  const completedCount = currentUserTasks.filter((task) => task.completed).length
+  const progress = currentUserTasks.length ? Math.round((completedCount / currentUserTasks.length) * 100) : 0
   const greeting = today.getHours() < 12 ? 'Good morning' : today.getHours() < 18 ? 'Good afternoon' : 'Good evening'
+  const metadataName = session?.user.user_metadata.display_name
+  const displayName = typeof metadataName === 'string' && metadataName.trim()
+    ? metadataName.trim()
+    : session?.user.email?.split('@')[0] ?? 'there'
+  const greetingName = displayName.split(/\s+/)[0] || 'there'
+  const initials = displayName.split(/\s+/).slice(0, 2).map((part) => part[0] ?? '').join('').toUpperCase()
 
-  const createTask = (event: React.FormEvent) => {
+  const createTask = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!title.trim()) return
-    setTasks((current) => [
-      { id: crypto.randomUUID(), title: title.trim(), category, priority, due, completed: false },
-      ...current,
-    ])
-    setTitle('')
-    setCategory('Personal')
-    setPriority('Medium')
-    setDue(iso(0))
-    setModalOpen(false)
+    if (!title.trim()) {
+      setTaskMutationError('Enter a task name.')
+      return
+    }
+    if (!supabase || !session || pendingTaskId) return
+
+    setPendingTaskId('creating')
+    setTaskMutationError('')
+    try {
+      const { data, error } = await supabase
+        .from('tasks')
+        .insert({
+          user_id: session.user.id,
+          title: title.trim(),
+          category,
+          priority,
+          due,
+          completed: false,
+        })
+        .select('id,title,category,priority,due,completed')
+        .single()
+
+      if (error) {
+        setTaskMutationError(error.message)
+        return
+      }
+
+      setTasks((current) => [data, ...current])
+      setTaskLoadError('')
+      setTitle('')
+      setCategory('Personal')
+      setPriority('Medium')
+      setDue(iso(0))
+      setModalOpen(false)
+    } catch (error) {
+      setTaskMutationError(error instanceof Error ? error.message : 'The task could not be saved.')
+    } finally {
+      setPendingTaskId(null)
+    }
   }
 
-  const toggleTask = (id: string) => {
-    setTasks((current) => current.map((task) => task.id === id ? { ...task, completed: !task.completed } : task))
+  const toggleTask = async (id: string) => {
+    if (!supabase || !session || pendingTaskId) return
+    const task = tasks.find((item) => item.id === id)
+    if (!task) return
+
+    setPendingTaskId(id)
+    setTaskMutationError('')
+    try {
+      const { error } = await supabase
+        .from('tasks')
+        .update({ completed: !task.completed })
+        .eq('id', id)
+        .eq('user_id', session.user.id)
+
+      if (error) {
+        setTaskMutationError(error.message)
+        return
+      }
+      setTasks((current) => current.map((item) => item.id === id ? { ...item, completed: !item.completed } : item))
+    } catch (error) {
+      setTaskMutationError(error instanceof Error ? error.message : 'The task could not be updated.')
+    } finally {
+      setPendingTaskId(null)
+    }
   }
 
-  const deleteTask = (id: string) => setTasks((current) => current.filter((task) => task.id !== id))
+  const deleteTask = async (id: string) => {
+    if (!supabase || !session || pendingTaskId) return
+
+    setPendingTaskId(id)
+    setTaskMutationError('')
+    try {
+      const { error } = await supabase
+        .from('tasks')
+        .delete()
+        .eq('id', id)
+        .eq('user_id', session.user.id)
+
+      if (error) {
+        setTaskMutationError(error.message)
+        return
+      }
+      setTasks((current) => current.filter((task) => task.id !== id))
+    } catch (error) {
+      setTaskMutationError(error instanceof Error ? error.message : 'The task could not be deleted.')
+    } finally {
+      setPendingTaskId(null)
+    }
+  }
+
+  const signOut = async () => {
+    if (!supabase) return
+    setAuthError('')
+    try {
+      const { error } = await supabase.auth.signOut()
+      if (error) setAuthError(error.message)
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'You could not be signed out.')
+    }
+  }
 
   const formattedDate = new Intl.DateTimeFormat('en-US', {
     weekday: 'long',
     month: 'long',
     day: 'numeric',
   }).format(today)
+
+  if (!authReady) {
+    return <main className="auth-page"><p className="auth-loading">Checking your account…</p></main>
+  }
+
+  if (!supabase || !session) {
+    return <AuthScreen client={supabase} configurationError={supabaseConfigurationError} initialError={authError} />
+  }
 
   return (
     <div className="app-shell">
@@ -147,9 +306,9 @@ function App() {
           <button className="nav-item"><CircleHelp size={19} />Help center</button>
           <button className="nav-item"><Settings size={19} />Settings</button>
           <div className="profile">
-            <div className="avatar">AM</div>
-            <div><strong>Alex Morgan</strong><span>Personal plan</span></div>
-            <MoreHorizontal size={18} />
+            <div className="avatar" aria-hidden="true">{initials || '?'}</div>
+            <div className="profile-identity"><strong>{displayName}</strong><span>{session.user.email}</span></div>
+            <button className="sign-out-button" aria-label="Sign out" disabled={pendingTaskId !== null} onClick={signOut} title="Sign out"><LogOut size={17} /></button>
           </div>
         </div>
       </aside>
@@ -161,7 +320,7 @@ function App() {
           <button className="mobile-menu" aria-label="Open menu" onClick={() => setMenuOpen(true)}><Menu size={22} /></button>
           <div className="greeting">
             <p>{formattedDate}</p>
-            <h1>{greeting}, Alex <span>👋</span></h1>
+            <h1>{greeting}, {greetingName} <span>👋</span></h1>
           </div>
           <div className="top-actions">
             <label className="search-box">
@@ -171,16 +330,18 @@ function App() {
             <button className="icon-button" aria-label="Toggle appearance" onClick={() => setAppearance(appearance === 'dark' ? 'light' : 'dark')}>
               {appearance === 'dark' ? <Sun size={19} /> : <Moon size={19} />}
             </button>
-            <button className="add-button" onClick={() => setModalOpen(true)}><Plus size={19} /><span>New task</span></button>
+            <button className="add-button" disabled={isTasksLoading || pendingTaskId !== null} onClick={() => setModalOpen(true)}><Plus size={19} /><span>New task</span></button>
           </div>
         </header>
+
+        {authError && <div className="app-alert" role="alert">{authError}</div>}
 
         <section className="content-grid">
           <div className="primary-column">
             <section className="hero-card">
               <div>
                 <span className="eyebrow">DAILY PROGRESS</span>
-                <h2>{completedCount} of {tasks.length} tasks complete</h2>
+                <h2>{completedCount} of {currentUserTasks.length} tasks complete</h2>
                 <p>You are building great momentum. Keep going!</p>
               </div>
               <div className="progress-ring" style={{ '--progress': `${progress * 3.6}deg` } as React.CSSProperties}>
@@ -199,11 +360,16 @@ function App() {
               </div>
 
               <div className="task-list">
-                {filteredTasks.length === 0 ? (
-                  <div className="empty-state"><Archive size={30} /><h3>No tasks found</h3><p>Try another filter or create a new task.</p></div>
+                {taskMutationError && !modalOpen && <div className="auth-message error" role="alert">{taskMutationError}</div>}
+                {isTasksLoading ? (
+                  <div className="empty-state"><p>Loading your tasks…</p></div>
+                ) : currentUserTaskLoadError ? (
+                  <div className="empty-state"><h3>Couldn’t load your tasks</h3><p>{currentUserTaskLoadError}</p><button className="retry-button" onClick={() => { setTaskLoadError(''); setTasksUserId(null); setReloadTasks((value) => value + 1) }}>Try again</button></div>
+                ) : filteredTasks.length === 0 ? (
+                  <div className="empty-state"><Archive size={30} /><h3>{currentUserTasks.length === 0 ? 'No tasks yet' : 'No tasks found'}</h3><p>{currentUserTasks.length === 0 ? 'Create a task to get started.' : 'Try another filter or create a new task.'}</p></div>
                 ) : filteredTasks.map((task) => (
                   <article className={task.completed ? 'task-row completed' : 'task-row'} key={task.id}>
-                    <button className="task-check" aria-label={task.completed ? 'Reopen task' : 'Complete task'} onClick={() => toggleTask(task.id)}>
+                    <button className="task-check" aria-label={task.completed ? 'Reopen task' : 'Complete task'} disabled={pendingTaskId !== null} onClick={() => toggleTask(task.id)}>
                       {task.completed && <Check size={14} />}
                     </button>
                     <div className="task-info">
@@ -211,7 +377,7 @@ function App() {
                       <div className="task-meta"><span>{task.category}</span><i />{task.due === iso(0) ? 'Today' : task.due}</div>
                     </div>
                     <span className={`priority ${task.priority.toLowerCase()}`}>{task.priority}</span>
-                    <button className="delete-button" aria-label="Delete task" onClick={() => deleteTask(task.id)}><Trash2 size={16} /></button>
+                    <button className="delete-button" aria-label="Delete task" disabled={pendingTaskId !== null} onClick={() => deleteTask(task.id)}><Trash2 size={16} /></button>
                   </article>
                 ))}
               </div>
@@ -264,16 +430,17 @@ function App() {
       </main>
 
       {modalOpen && (
-        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setModalOpen(false)}>
+        <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setModalOpen(false)} role="presentation">
           <form className="task-modal" onSubmit={createTask}>
             <div className="modal-heading"><div><span className="eyebrow">QUICK CREATE</span><h2>New task</h2></div><button type="button" onClick={() => setModalOpen(false)}><X size={20} /></button></div>
-            <label>Task name<input autoFocus value={title} onChange={(event) => setTitle(event.target.value)} placeholder="What do you want to accomplish?" /></label>
+            {taskMutationError && <div className="auth-message error" role="alert">{taskMutationError}</div>}
+            <label>Task name<input autoFocus maxLength={200} required value={title} onChange={(event) => setTitle(event.target.value)} placeholder="What do you want to accomplish?" /></label>
             <div className="form-row">
               <label>Category<select value={category} onChange={(event) => setCategory(event.target.value as Category)}>{['Education','Work','Personal','Finance','Shopping','Health','Family','Travel','Other'].map((item) => <option key={item}>{item}</option>)}</select></label>
               <label>Priority<select value={priority} onChange={(event) => setPriority(event.target.value as Priority)}>{['Urgent','High','Medium','Low'].map((item) => <option key={item}>{item}</option>)}</select></label>
             </div>
             <label>Due date<input type="date" value={due} onChange={(event) => setDue(event.target.value)} /></label>
-            <button className="save-task" type="submit"><Plus size={18} />Create task</button>
+            <button className="save-task" disabled={pendingTaskId !== null} type="submit">{pendingTaskId === 'creating' ? <LoaderCircle className="auth-spinner" size={18} /> : <Plus size={18} />}{pendingTaskId === 'creating' ? 'Saving…' : 'Create task'}</button>
           </form>
         </div>
       )}
